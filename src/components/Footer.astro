@@ -26,22 +26,28 @@ const { buildDate } = Astro.props;
     // Create the script tag for RevolverMaps2
     const script = document.createElement('script');
     script.id = 'revolvermaps';
-    script.src = 'https://revolvermaps2.com/embed.js';
+    // script.src = 'https://revolvermaps2.com/embed.js';
+		script.src = 'https://revolvermaps2.com/visitor-analytics/globe-v1.js?v=atlas2';
     script.async = true;
 
     // Static widget parameters
+		script.setAttribute('data-style', 'classic');
     script.setAttribute('data-site', '3gahusunssqm');
     script.setAttribute('data-size', '300');
     script.setAttribute('data-theme', 'custom');
     script.setAttribute('data-color', 'ff2424');
-
+		script.setAttribute('data-mode', 'auto');
+		script.setAttribute('data-night', '292524fffafaf9ffff3d3dff831653fffafaf9fff0faff00061939ff')
+		script.setAttribute('data-day', 'fafaf9ff292524ffff3d3dfff9ff85ff292524ff00000000ffffffff')
     // Dynamic land and ocean hex colors based on theme
     if (theme === 'dark') {
       script.setAttribute('data-land', '292524');
       script.setAttribute('data-ocean', 'fafaf9');
+			// script.setAttribute('data-night', 'fafaf9ff292524ffff3d3dfff9ff85ff9bd5ffff00000000ffffffff')
     } else {
       script.setAttribute('data-land', 'fafaf9');
       script.setAttribute('data-ocean', '292524');
+			// script.setAttribute('data-day', '292524fffafaf9ffff3d3dff831653ff409dcffff0faff00061939ff')
     }
 
     // Append script to trigger widget render inside #map
