@@ -1,3 +1,20 @@
 User-agent: *
 Allow: /
-Sitemap: https://astrostarter.zank.studio/sitemap-index.xml
+
+# Explicitly allow major AI search and retrieval crawlers
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+Sitemap: https://johnnymdoubleu.github.io/sitemap-index.xml

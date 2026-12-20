@@ -7,8 +7,75 @@ import { Image } from 'astro:assets';
 import frontimage from '../assets/images/front/edin-frontpage.jpg';
 import newsEntries from '../data/news.json'
 import LatestNewsCarousel from "@src/components/LatestNewsCarousel.astro";
+import { AUTHOR_EMAIL, AUTHOR_SAME_AS, SITE_DESCRIPTION, SITE_TITLE, SITE_URL } from "@src/consts";
+import { getLocale } from "@utils/i18n";
 
 const t = translations(Astro.url);
+const locale = getLocale(Astro.url);
+const isKr = locale === "kr";
+
+const homeJsonLd = {
+	"@context": "https://schema.org",
+	"@graph": [
+		{
+			"@type": "Person",
+			"@id": `${SITE_URL}/#person`,
+			name: "Myung Won Lee",
+			alternateName: ["Johnny Lee", "Johnny Myung Won Lee", "이명원"],
+			jobTitle: "Postdoctoral Researcher in Statistics",
+			description: SITE_DESCRIPTION,
+			url: SITE_URL,
+			email: `mailto:${AUTHOR_EMAIL}`,
+			worksFor: {
+				"@type": "CollegeOrUniversity",
+				name: "University of Edinburgh",
+				url: "https://www.ed.ac.uk/",
+			},
+			affiliation: [
+				{
+					"@type": "Organization",
+					name: "School of Mathematics, University of Edinburgh",
+					url: "https://maths.ed.ac.uk/",
+				},
+				{
+					"@type": "Organization",
+					name: "Maxwell Institute for Mathematical Sciences",
+					url: "https://www.maxwell.ac.uk/",
+				},
+				{
+					"@type": "Organization",
+					name: "Edinburgh Centre for Financial Innovation",
+					url: "https://www.ecfi.business-school.ed.ac.uk/",
+				},
+			],
+			alumniOf: {
+				"@type": "CollegeOrUniversity",
+				name: "University of Edinburgh",
+				url: "https://www.ed.ac.uk/",
+			},
+			knowsAbout: [
+				"Extreme Value Theory",
+				"Bayesian Inference",
+				"Shrinkage Priors",
+				"Deep Learning",
+				"Generative Modelling",
+				"Systemic AI Risk",
+			],
+			sameAs: AUTHOR_SAME_AS,
+		},
+		{
+			"@type": "WebSite",
+			"@id": `${SITE_URL}/#website`,
+			name: SITE_TITLE,
+			url: SITE_URL,
+			description: SITE_DESCRIPTION,
+			inLanguage: ["en", "ko"],
+			author: {
+				"@id": `${SITE_URL}/#person`,
+			},
+		},
+	],
+};
 
 type NewsEntry = {
   date: string
@@ -28,7 +95,12 @@ const newsDateFormatter = new Intl.DateTimeFormat('en-GB', {
 
 
 
-<Layout>
+<Layout jsonLd={homeJsonLd}>
+	<h1 class="sr-only">
+		{isKr
+			? "이명원 (Myung Won Lee) — 에딘버러 대학교 수리과학부 박사후연구원"
+			: "Myung Won (Johnny) Lee — Postdoctoral Researcher in Statistics, University of Edinburgh"}
+	</h1>
 	<Container class="pt-16 lg:grid grid-cols-3 gap-4">
 		<div class="lg:col-span-2">
 			<Image class="float-right w-5/12 m-3 rounded-md md:w-3/12 lg:hidden" src={frontimage} alt="Me at Meadows"/>

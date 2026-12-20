@@ -4,24 +4,41 @@
  */
 import "@styles/global.css";
 import "@fontsource/raleway";
+import { getImage } from "astro:assets";
 import { SEO } from "astro-seo";
-import { SITE_TITLE, SITE_DESCRIPTION, TWITTER_CREATOR } from "@src/consts";
-import { getLocale } from "@utils/i18n";
+import frontimage from "@assets/images/front/edin-frontpage.jpg";
+import { SITE_TITLE, SITE_DESCRIPTION, SITE_DESCRIPTION_KR, TWITTER_CREATOR } from "@src/consts";
+import { getLocale, getLocalizedPath } from "@utils/i18n";
 
 interface Props {
   title: string;
   description: string;
   image?: string;
+  jsonLd?: Record<string, unknown> | Array<Record<string, unknown>>;
 }
 
 const locale = getLocale(Astro.url);
+const ogLocale = locale === "kr" ? "ko_KR" : "en_GB";
 const canonicalURL = new URL(Astro.url.pathname, Astro.site);
-const resolvedImageWithDomain = new URL("/meta/opengraph.png", Astro.site).toString();
-const { title = SITE_TITLE, description = SITE_DESCRIPTION } = Astro.props;
+const enURL = new URL(getLocalizedPath(Astro.url, "en"), Astro.site);
+const koURL = new URL(getLocalizedPath(Astro.url, "kr"), Astro.site);
+const llmsURL = new URL("/llms.txt", Astro.site);
+const fallbackOg = await getImage({ src: frontimage, format: "jpeg" });
+const {
+  image,
+  title = SITE_TITLE,
+  description = locale === "kr" ? SITE_DESCRIPTION_KR : SITE_DESCRIPTION,
+  jsonLd,
+} = Astro.props;
+const resolvedImageWithDomain = new URL(image ?? fallbackOg.src, Astro.site).toString();
 ---
 
 <meta charset="utf-8" />
 <title>{title}</title>
+<link rel="alternate" hreflang="en" href={enURL} />
+<link rel="alternate" hreflang="ko" href={koURL} />
+<link rel="alternate" hreflang="x-default" href={enURL} />
+<link rel="alternate" type="text/plain" href={llmsURL} title="LLMs.txt" />
 <SEO
   title={title}
   description={description}
@@ -35,8 +52,8 @@ const { title = SITE_TITLE, description = SITE_DESCRIPTION } = Astro.props;
     },
     optional: {
       description,
-      siteName: title,
-      locale,
+      siteName: SITE_TITLE,
+      locale: ogLocale,
     },
     image: {
       alt: title,
@@ -44,7 +61,6 @@ const { title = SITE_TITLE, description = SITE_DESCRIPTION } = Astro.props;
   }}
   twitter={{
     card: "summary_large_image",
-    site: canonicalURL.toString(),
     title,
     description,
     image: resolvedImageWithDomain,
@@ -76,11 +92,12 @@ const { title = SITE_TITLE, description = SITE_DESCRIPTION } = Astro.props;
         content: "width=device-width,initial-scale=1",
       },
       {
-        name: "twitter:image",
-        content: "https://user-images.githubusercontent.com/5182256/131216951-8f74f425-f775-463d-a11b-0e01ad9fce8d.png",
+        name: "author",
+        content: "Myung Won (Johnny) Lee",
       },
-      { name: "twitter:title", content: "Tinker Tailor Soldier Spy" },
-      { name: "twitter:description", content: "Agent" },
     ],
   }}
 />
+{jsonLd && (
+  <script is:inline type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
+)}

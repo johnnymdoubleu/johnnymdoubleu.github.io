@@ -4,24 +4,27 @@ import { ClientRouter } from "astro:transitions";
 import BaseHead from "@components/BaseHead.astro";
 import Navbar from "@components/Navbar.astro";
 import Footer from "@components/Footer.astro";
-import { SITE_TITLE, SITE_DESCRIPTION } from "@src/consts";
+import { SITE_TITLE, SITE_DESCRIPTION, SITE_DESCRIPTION_KR } from "@src/consts";
 import "@fontsource/raleway";
 
 const locale = getLocale(Astro.url);
+const htmlLang = locale === "kr" ? "ko" : locale;
+const defaultDescription = locale === "kr" ? SITE_DESCRIPTION_KR : SITE_DESCRIPTION;
 const buildDate = new Date(__DATE__);
 
 type Props = {
   title?: string;
   description?: string;
   image?: string;
+  jsonLd?: Record<string, unknown> | Array<Record<string, unknown>>;
 };
 
-const { image, title = SITE_TITLE, description = SITE_DESCRIPTION } = Astro.props as Props;
+const { image, title = SITE_TITLE, description = defaultDescription, jsonLd } = Astro.props as Props;
 ---
 
-<html lang={locale}>
+<html lang={htmlLang}>
   <head>
-    <BaseHead title={title} description={description} image={image} />
+    <BaseHead title={title} description={description} image={image} jsonLd={jsonLd} />
     <!-- Comment the line below if you want to remove client-side routing. -->
     <ClientRouter />
     <script

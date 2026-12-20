@@ -6,13 +6,7 @@ import Container from "@src/components/Container.astro";
 const t = translations(Astro.url);
 ---
 
-<head>
-	<title>Johnny MyungWon Lee - Other Activities</title>
-	<meta charset="utf-8"/>
-	<meta http-equiv="refresh" content="delay_time; URL=https://johnnymdoubleu.github.io/mw/cv.html" />
-</head>
-
-<Layout title="Leadership and Services" description="This section contains the leadership and services of Johnny Myung Won Lee.">
+<Layout title="Leadership and Services" description="Leadership roles, visiting research positions, and seminar organisation of Johnny Myung Won Lee at the University of Edinburgh.">
 	<Container class="pt-16" set:html={t.activity_description}>
 		<!-- <div set:html={t.about_description}></div> -->
 	</Container>
