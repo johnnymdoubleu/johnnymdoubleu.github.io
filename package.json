@@ -1,9 +1,9 @@
 {
   "name": "johnniesmansion",
   "type": "module",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "author": "Johnny Myung Won Lee",
-  "description": "Johnny's Personal Website that includes portfolio",
+  "description": "Johnny's Academic Webpage",
   "license": "MIT",
   "repository": {
     "type": "git",
