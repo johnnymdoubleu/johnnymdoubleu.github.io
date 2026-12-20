@@ -203,8 +203,6 @@ const news = entries.map(entry => {
   };
 }).sort((a, b) => b.sortTime - a.sortTime);
 
-const VISIBLE_ITEMS = 2;
-const canLoop = news.length > VISIBLE_ITEMS;
 ---
 
 {news.length > 0 && (
@@ -214,12 +212,6 @@ const canLoop = news.length > VISIBLE_ITEMS;
     data-heading-id={headingId}
     data-total={news.length}
   >
-    {canLoop && (
-      <div class="news-meta" aria-hidden="true">
-        <span class="news-counter" data-news-counter>1 / {news.length}</span>
-      </div>
-    )}
-
     <div class="news-scroll-shell">
       <div class="news-fade news-fade-top" data-news-fade-top aria-hidden="true"></div>
       <div
@@ -263,7 +255,7 @@ const canLoop = news.length > VISIBLE_ITEMS;
 
 <script>
   const VISIBLE_ITEMS = 2;
-  const HOLD_LATEST_MS = 30000;
+  const HOLD_LATEST_MS = 10000;
   const SLOW_PX_PER_SEC = 12;
   const MANUAL_PAUSE_MS = 4000;
 
@@ -278,7 +270,6 @@ const canLoop = news.length > VISIBLE_ITEMS;
       const items = track ? [...track.querySelectorAll<HTMLElement>('[data-news-item]')] : [];
       const fadeTop = this.querySelector<HTMLElement>('[data-news-fade-top]');
       const fadeBottom = this.querySelector<HTMLElement>('[data-news-fade-bottom]');
-      const counter = this.querySelector<HTMLElement>('[data-news-counter]');
       if (!viewport || !track || items.length === 0) return;
 
       const headingId = this.dataset.headingId;
@@ -293,11 +284,45 @@ const canLoop = news.length > VISIBLE_ITEMS;
         return;
       }
 
+      const measureTwoItems = () => {
+        const rows = [...track.querySelectorAll<HTMLElement>(':scope > li')];
+        if (rows.length < VISIBLE_ITEMS) return 0;
+        const firstRect = rows[0].getBoundingClientRect();
+        const lastVisibleRect = rows[VISIBLE_ITEMS - 1].getBoundingClientRect();
+        return Math.max(0, Math.floor(lastVisibleRect.bottom - firstRect.top));
+      };
+
       const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
       if (reducedMotion.matches) {
+        const controller = new AbortController();
+        const { signal } = controller;
         this.setAttribute('data-reduced-motion', '');
         if (fadeTop) fadeTop.style.opacity = '0';
         if (fadeBottom) fadeBottom.style.opacity = '0';
+
+        const syncStaticHeight = () => {
+          const twoHeight = measureTwoItems();
+          if (twoHeight > 0) viewport.style.maxHeight = `${twoHeight}px`;
+        };
+
+        const resizeObserver = new ResizeObserver(syncStaticHeight);
+        resizeObserver.observe(viewport);
+        resizeObserver.observe(track);
+
+        if ('fonts' in document) {
+          document.fonts.ready.then(() => {
+            if (!signal.aborted) syncStaticHeight();
+          });
+        }
+
+        syncStaticHeight();
+
+        this.cleanup = () => {
+          controller.abort();
+          resizeObserver.disconnect();
+          this.removeAttribute('data-reduced-motion');
+          viewport.style.removeProperty('max-height');
+        };
         return;
       }
 
@@ -320,10 +345,8 @@ const canLoop = news.length > VISIBLE_ITEMS;
       let lastTs = 0;
       let offset = 0;
       let loopHeight = 0;
-      let rowOffsets: number[] = [];
       let phase: 'hold' | 'scroll' = 'hold';
       let phaseElapsed = 0;
-      let lastIndex = -1;
       let touchLastY: number | null = null;
       let rafId = 0;
 
@@ -331,19 +354,6 @@ const canLoop = news.length > VISIBLE_ITEMS;
         if (loopHeight <= 0) return 0;
         const mod = value % loopHeight;
         return mod < 0 ? mod + loopHeight : mod;
-      };
-
-      const findNearestIndex = (pos: number) => {
-        let best = 0;
-        let bestDist = Infinity;
-        for (let i = 0; i < items.length; i++) {
-          const dist = Math.abs(rowOffsets[i] - pos);
-          if (dist < bestDist) {
-            bestDist = dist;
-            best = i;
-          }
-        }
-        return best;
       };
 
       const applyTransform = () => {
@@ -354,29 +364,19 @@ const canLoop = news.length > VISIBLE_ITEMS;
         const pos = wrapOffset(offset);
         if (fadeTop) fadeTop.style.opacity = pos > 4 ? '1' : '0';
         if (fadeBottom) fadeBottom.style.opacity = '1';
-
-        if (counter && loopHeight > 0) {
-          const idx = findNearestIndex(pos);
-          if (idx !== lastIndex) {
-            lastIndex = idx;
-            counter.textContent = `${idx + 1} / ${items.length}`;
-          }
-        }
       };
 
       const measure = () => {
         const rows = [...track.querySelectorAll<HTMLElement>(':scope > li')];
         if (rows.length < items.length + VISIBLE_ITEMS) return;
 
-        const baseTop = rows[0].offsetTop;
-        rowOffsets = [];
-        for (let i = 0; i <= items.length; i++) {
-          rowOffsets.push(rows[i].offsetTop - baseTop);
-        }
-        loopHeight = rowOffsets[items.length];
+        const baseTop = rows[0].getBoundingClientRect().top;
+        loopHeight = rows[items.length].getBoundingClientRect().top - baseTop;
 
-        const visibleHeight = rows[VISIBLE_ITEMS].offsetTop - baseTop;
-        viewport.style.height = `${Math.ceil(visibleHeight)}px`;
+        const visibleHeight = measureTwoItems();
+        if (visibleHeight > 0) {
+          viewport.style.height = `${visibleHeight}px`;
+        }
 
         offset = wrapOffset(offset);
         applyTransform();
@@ -526,27 +526,12 @@ const canLoop = news.length > VISIBLE_ITEMS;
     --news-scroll-thumb: #57534e;
   }
 
-  .news-meta {
-    display: flex;
-    justify-content: flex-end;
-    margin-block-start: -0.75rem;
-    margin-block-end: 0.3rem;
-  }
-
-  .news-counter {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-    color: var(--news-muted);
-    pointer-events: none;
-  }
-
   .news-scroll-shell {
     position: relative;
   }
 
   .news-viewport {
-    max-block-size: 10rem;
+    max-block-size: 7.5rem;
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
@@ -593,7 +578,7 @@ const canLoop = news.length > VISIBLE_ITEMS;
 
   .news-fade-bottom {
     inset-block-end: 0;
-    block-size: 1.5rem;
+    block-size: 1.1rem;
     background: linear-gradient(to top, var(--news-bg) 0%, transparent 100%);
   }
 
