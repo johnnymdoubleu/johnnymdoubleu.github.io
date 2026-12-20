@@ -53,19 +53,15 @@ const formatMonthOnly = new Intl.DateTimeFormat(isKr ? 'ko-KR' : 'en-GB', {
 const ui = isKr
   ? {
       regionLabel: '최신 소식',
-      viewportLabel: '최근 소식 목록 (스크롤 가능)',
+      viewportLabel: '최근 소식 목록 (자동 스크롤, 마우스를 올리거나 스크롤하여 탐색)',
       linkText: '[링크]',
       linkAria: (title: string) => `${title} 링크`,
-      scrollHint: (count: number) => `이전 소식 ${count}개 더 보기 ↓`,
-      scrollHintTemplate: '이전 소식 {count}개 더 보기 ↓',
     }
   : {
       regionLabel: 'Latest news',
-      viewportLabel: 'Recent announcements (scrollable)',
+      viewportLabel: 'Recent announcements (auto-scrolling, hover or scroll to browse)',
       linkText: '[link]',
       linkAria: (title: string) => `Link for ${title}`,
-      scrollHint: (count: number) => `Scroll for ${count} older ↓`,
-      scrollHintTemplate: 'Scroll for {count} older ↓',
     };
 
 function calendarDate(year: number, month: number, day: number) {
@@ -208,7 +204,7 @@ const news = entries.map(entry => {
 }).sort((a, b) => b.sortTime - a.sortTime);
 
 const VISIBLE_ITEMS = 2;
-const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
+const canLoop = news.length > VISIBLE_ITEMS;
 ---
 
 {news.length > 0 && (
@@ -217,22 +213,22 @@ const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
     aria-label={ui.regionLabel}
     data-heading-id={headingId}
     data-total={news.length}
-    data-hint-template={ui.scrollHintTemplate}
   >
-    {olderCount > 0 && (
+    {canLoop && (
       <div class="news-meta" aria-hidden="true">
-        <span class="news-hint" data-news-hint>{ui.scrollHint(olderCount)}</span>
+        <span class="news-counter" data-news-counter>1 / {news.length}</span>
       </div>
     )}
 
     <div class="news-scroll-shell">
+      <div class="news-fade news-fade-top" data-news-fade-top aria-hidden="true"></div>
       <div
         class="news-viewport"
         data-news-viewport
         tabindex="0"
         aria-label={ui.viewportLabel}
       >
-        <ul class="news-list" role="list" data-news-list>
+        <ul class="news-list" role="list" data-news-track>
           {news.map(({ shortDateLabel, fullDateLabel, dateTime, title, descriptionHtml, url }) => (
             <li class="news-item" data-news-item>
               <div class="news-date">
@@ -260,13 +256,16 @@ const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
           ))}
         </ul>
       </div>
-      <div class="news-fade" data-news-fade aria-hidden="true"></div>
+      <div class="news-fade news-fade-bottom" data-news-fade-bottom aria-hidden="true"></div>
     </div>
   </latest-news-carousel>
 )}
 
 <script>
   const VISIBLE_ITEMS = 2;
+  const HOLD_LATEST_MS = 30000;
+  const SLOW_PX_PER_SEC = 12;
+  const MANUAL_PAUSE_MS = 4000;
 
   class LatestNewsCarousel extends HTMLElement {
     private cleanup?: () => void;
@@ -275,11 +274,12 @@ const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
       if (this.cleanup) return;
 
       const viewport = this.querySelector<HTMLElement>('[data-news-viewport]');
-      const list = this.querySelector<HTMLElement>('[data-news-list]');
-      const items = list ? [...list.querySelectorAll<HTMLElement>('[data-news-item]')] : [];
-      const fade = this.querySelector<HTMLElement>('[data-news-fade]');
-      const hint = this.querySelector<HTMLElement>('[data-news-hint]');
-      if (!viewport || !list || items.length === 0) return;
+      const track = this.querySelector<HTMLElement>('[data-news-track]');
+      const items = track ? [...track.querySelectorAll<HTMLElement>('[data-news-item]')] : [];
+      const fadeTop = this.querySelector<HTMLElement>('[data-news-fade-top]');
+      const fadeBottom = this.querySelector<HTMLElement>('[data-news-fade-bottom]');
+      const counter = this.querySelector<HTMLElement>('[data-news-counter]');
+      if (!viewport || !track || items.length === 0) return;
 
       const headingId = this.dataset.headingId;
       if (headingId && document.getElementById(headingId)) {
@@ -287,57 +287,212 @@ const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
         this.removeAttribute('aria-label');
       }
 
+      if (items.length <= VISIBLE_ITEMS) {
+        if (fadeTop) fadeTop.style.opacity = '0';
+        if (fadeBottom) fadeBottom.style.opacity = '0';
+        return;
+      }
+
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+      if (reducedMotion.matches) {
+        this.setAttribute('data-reduced-motion', '');
+        if (fadeTop) fadeTop.style.opacity = '0';
+        if (fadeBottom) fadeBottom.style.opacity = '0';
+        return;
+      }
+
       const controller = new AbortController();
       const { signal } = controller;
-      const olderCount = Math.max(0, items.length - VISIBLE_ITEMS);
-      const hintTemplate = this.dataset.hintTemplate || 'Scroll for {count} older ↓';
+
+      // Append clones of the latest VISIBLE_ITEMS rows so item 1 & 2 follow smoothly after the last item.
+      const clones = items.slice(0, VISIBLE_ITEMS).map(item => {
+        const clone = item.cloneNode(true) as HTMLElement;
+        clone.removeAttribute('data-news-item');
+        clone.setAttribute('aria-hidden', 'true');
+        clone.inert = true;
+        return clone;
+      });
+      track.append(...clones);
+
+      let hovered = false;
+      let focused = false;
+      let manualPauseUntil = 0;
+      let lastTs = 0;
+      let offset = 0;
+      let loopHeight = 0;
+      let rowOffsets: number[] = [];
+      let phase: 'hold' | 'scroll' = 'hold';
+      let phaseElapsed = 0;
+      let lastIndex = -1;
+      let touchLastY: number | null = null;
+      let rafId = 0;
+
+      const wrapOffset = (value: number) => {
+        if (loopHeight <= 0) return 0;
+        const mod = value % loopHeight;
+        return mod < 0 ? mod + loopHeight : mod;
+      };
+
+      const findNearestIndex = (pos: number) => {
+        let best = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < items.length; i++) {
+          const dist = Math.abs(rowOffsets[i] - pos);
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = i;
+          }
+        }
+        return best;
+      };
+
+      const applyTransform = () => {
+        track.style.transform = `translate3d(0, ${-offset}px, 0)`;
+      };
 
       const updateIndicators = () => {
-        const remaining = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-        const canScroll = viewport.scrollHeight > viewport.clientHeight + 2;
-        const showCue = canScroll && remaining > 6;
+        const pos = wrapOffset(offset);
+        if (fadeTop) fadeTop.style.opacity = pos > 4 ? '1' : '0';
+        if (fadeBottom) fadeBottom.style.opacity = '1';
 
-        if (fade) fade.style.opacity = showCue ? '1' : '0';
-        if (hint) {
-          hint.textContent = hintTemplate.replace('{count}', String(olderCount));
-          hint.style.opacity = showCue ? '1' : '0';
+        if (counter && loopHeight > 0) {
+          const idx = findNearestIndex(pos);
+          if (idx !== lastIndex) {
+            lastIndex = idx;
+            counter.textContent = `${idx + 1} / ${items.length}`;
+          }
         }
       };
 
-      const syncHeight = () => {
-        if (items.length <= VISIBLE_ITEMS) {
-          viewport.style.maxHeight = 'none';
-          updateIndicators();
-          return;
-        }
+      const measure = () => {
+        const rows = [...track.querySelectorAll<HTMLElement>(':scope > li')];
+        if (rows.length < items.length + VISIBLE_ITEMS) return;
 
-        let visibleHeight = 0;
-        for (let i = 0; i < VISIBLE_ITEMS; i++) {
-          visibleHeight += items[i].getBoundingClientRect().height;
+        const baseTop = rows[0].offsetTop;
+        rowOffsets = [];
+        for (let i = 0; i <= items.length; i++) {
+          rowOffsets.push(rows[i].offsetTop - baseTop);
         }
-        // Small breathing room so the bottom line of the second item never clips.
-        viewport.style.maxHeight = `${Math.ceil(visibleHeight + 2)}px`;
+        loopHeight = rowOffsets[items.length];
+
+        const visibleHeight = rows[VISIBLE_ITEMS].offsetTop - baseTop;
+        viewport.style.height = `${Math.ceil(visibleHeight)}px`;
+
+        offset = wrapOffset(offset);
+        applyTransform();
         updateIndicators();
       };
 
-      viewport.addEventListener('scroll', updateIndicators, { passive: true, signal });
+      const nudge = (deltaY: number) => {
+        if (loopHeight <= 0) return;
+        manualPauseUntil = performance.now() + MANUAL_PAUSE_MS;
+        offset = wrapOffset(offset + deltaY);
+        phase = offset >= 4 ? 'scroll' : 'hold';
+        phaseElapsed = 0;
+        applyTransform();
+        updateIndicators();
+      };
 
-      const resizeObserver = new ResizeObserver(syncHeight);
-      resizeObserver.observe(list);
+      const tick = (ts: number) => {
+        if (signal.aborted) return;
+        if (!lastTs) lastTs = ts;
+        const dt = Math.min(64, ts - lastTs);
+        lastTs = ts;
+
+        const paused = hovered || focused || document.hidden || performance.now() < manualPauseUntil;
+        if (!paused && loopHeight > 0) {
+          if (phase === 'hold') {
+            phaseElapsed += dt;
+            if (phaseElapsed >= HOLD_LATEST_MS) {
+              phase = 'scroll';
+              phaseElapsed = 0;
+            }
+          } else {
+            const nextOffset = offset + (SLOW_PX_PER_SEC * dt) / 1000;
+            if (nextOffset >= loopHeight) {
+              // Seamless wrap: latest 2 items are already in view, invisibly reset and hold 30s again.
+              offset = 0;
+              phase = 'hold';
+              phaseElapsed = 0;
+            } else {
+              offset = nextOffset;
+            }
+            applyTransform();
+            updateIndicators();
+          }
+        }
+
+        rafId = window.requestAnimationFrame(tick);
+      };
+
+      viewport.addEventListener('pointerenter', event => {
+        if (event.pointerType === 'mouse') hovered = true;
+      }, { signal });
+      viewport.addEventListener('pointerleave', event => {
+        if (event.pointerType === 'mouse') hovered = false;
+      }, { signal });
+      viewport.addEventListener('focusin', () => { focused = true; }, { signal });
+      viewport.addEventListener('focusout', () => { focused = false; }, { signal });
+
+      viewport.addEventListener('wheel', event => {
+        if (loopHeight <= 0) return;
+        event.preventDefault();
+        nudge(event.deltaY * 0.75);
+      }, { passive: false, signal });
+
+      viewport.addEventListener('touchstart', event => {
+        touchLastY = event.touches[0]?.clientY ?? null;
+        manualPauseUntil = performance.now() + MANUAL_PAUSE_MS;
+      }, { passive: true, signal });
+      viewport.addEventListener('touchmove', event => {
+        if (touchLastY === null || loopHeight <= 0) return;
+        const y = event.touches[0]?.clientY ?? touchLastY;
+        const delta = touchLastY - y;
+        touchLastY = y;
+        nudge(delta);
+      }, { passive: true, signal });
+      viewport.addEventListener('touchend', () => { touchLastY = null; }, { passive: true, signal });
+
+      viewport.addEventListener('keydown', event => {
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          nudge(36);
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          nudge(-36);
+        } else if (event.key === 'PageDown') {
+          event.preventDefault();
+          nudge(viewport.clientHeight);
+        } else if (event.key === 'PageUp') {
+          event.preventDefault();
+          nudge(-viewport.clientHeight);
+        }
+      }, { signal });
+
+      this.setAttribute('data-animated', '');
+
+      const resizeObserver = new ResizeObserver(measure);
       resizeObserver.observe(viewport);
+      resizeObserver.observe(track);
 
       if ('fonts' in document) {
         document.fonts.ready.then(() => {
-          if (!signal.aborted) syncHeight();
+          if (!signal.aborted) measure();
         });
       }
 
-      syncHeight();
+      measure();
+      rafId = window.requestAnimationFrame(tick);
 
       this.cleanup = () => {
         controller.abort();
+        window.cancelAnimationFrame(rafId);
         resizeObserver.disconnect();
-        viewport.style.removeProperty('max-height');
+        this.removeAttribute('data-animated');
+        this.removeAttribute('data-reduced-motion');
+        for (const clone of clones) clone.remove();
+        track.style.removeProperty('transform');
+        viewport.style.removeProperty('height');
       };
     }
 
@@ -375,13 +530,14 @@ const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
     display: flex;
     justify-content: flex-end;
     margin-block-start: -0.75rem;
-    margin-block-end: 0.35rem;
+    margin-block-end: 0.3rem;
   }
 
-  .news-hint {
+  .news-counter {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
     color: var(--news-muted);
-    transition: opacity 200ms ease;
     pointer-events: none;
   }
 
@@ -393,10 +549,15 @@ const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
     max-block-size: 10rem;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding-inline-end: 0.5rem;
     scrollbar-width: thin;
     scrollbar-color: var(--news-scroll-thumb) transparent;
     border-radius: 0.25rem;
+  }
+
+  latest-news-carousel[data-animated] .news-viewport {
+    max-block-size: none;
+    overflow: hidden;
+    scrollbar-width: none;
   }
 
   .news-viewport:focus-visible {
@@ -404,33 +565,36 @@ const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
     outline-offset: 3px;
   }
 
-  .news-viewport::-webkit-scrollbar {
-    width: 6px;
+  .news-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
   }
 
-  .news-viewport::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  .news-viewport::-webkit-scrollbar-thumb {
-    background-color: var(--news-scroll-thumb);
-    border-radius: 9999px;
+  latest-news-carousel[data-animated] .news-list {
+    will-change: transform;
+    transform: translate3d(0, 0, 0);
   }
 
   .news-fade {
     position: absolute;
     inset-inline: 0;
-    inset-block-end: 0;
-    block-size: 1.75rem;
-    background: linear-gradient(to bottom, transparent 0%, var(--news-bg) 100%);
     pointer-events: none;
-    transition: opacity 200ms ease;
+    z-index: 1;
+    transition: opacity 300ms ease;
+    opacity: 0;
   }
 
-  .news-list {
-    margin: 0;
-    padding: 0;
-    list-style: none;
+  .news-fade-top {
+    inset-block-start: 0;
+    block-size: 1.25rem;
+    background: linear-gradient(to bottom, var(--news-bg) 0%, transparent 100%);
+  }
+
+  .news-fade-bottom {
+    inset-block-end: 0;
+    block-size: 1.5rem;
+    background: linear-gradient(to top, var(--news-bg) 0%, transparent 100%);
   }
 
   .news-item {
@@ -441,10 +605,6 @@ const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
     font-size: 0.9rem;
     line-height: 1.55;
     overflow-wrap: anywhere;
-  }
-
-  .news-item:first-child {
-    padding-block-start: 0.15rem;
   }
 
   .news-item + .news-item {
