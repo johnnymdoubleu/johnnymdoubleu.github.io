@@ -36,8 +36,18 @@ const formatFullDate = new Intl.DateTimeFormat(isKr ? 'ko-KR' : 'en-GB', {
   timeZone: 'UTC',
 });
 const formatShortDate = new Intl.DateTimeFormat(isKr ? 'ko-KR' : 'en-GB', {
+  day: 'numeric',
   month: 'short',
   year: 'numeric',
+  timeZone: 'UTC',
+});
+const formatMonthYear = new Intl.DateTimeFormat(isKr ? 'ko-KR' : 'en-GB', {
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+const formatMonthOnly = new Intl.DateTimeFormat(isKr ? 'ko-KR' : 'en-GB', {
+  month: 'short',
   timeZone: 'UTC',
 });
 const ui = isKr
@@ -66,18 +76,61 @@ function calendarDate(year: number, month: number, day: number) {
   }
 }
 
-function parseNewsDate(label: string) {
+interface ParsedNewsDate {
+  date: Date;
+  hasDay: boolean;
+  startDay?: number;
+  endDay?: number;
+}
+
+function parseNewsDateInfo(label: string): ParsedNewsDate | undefined {
   const value = label.trim().toLowerCase();
   const iso = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(value);
-  if (iso) return calendarDate(Number(iso[1]), Number(iso[2]), Number(iso[3] ?? 1));
+  if (iso) {
+    const date = calendarDate(Number(iso[1]), Number(iso[2]), Number(iso[3] ?? 1));
+    if (!date) return;
+    return {
+      date,
+      hasDay: Boolean(iso[3]),
+      startDay: iso[3] ? Number(iso[3]) : undefined,
+    };
+  }
 
   // Month-only dates use the first day. Event ranges use the opening day.
-  const written = /^(?:(\d{1,2})(?:st|nd|rd|th)?(?:\s*[-–—]\s*\d{1,2}(?:st|nd|rd|th)?)?\s+)?([a-z]+)\.?\s+(\d{4})$/.exec(value);
+  const written = /^(?:(\d{1,2})(?:st|nd|rd|th)?(?:\s*[-–—]\s*(\d{1,2})(?:st|nd|rd|th)?)?\s+)?([a-z]+)\.?\s+(\d{4})$/.exec(value);
   if (!written) return;
 
-  const [, day, monthName, year] = written;
+  const [, startDayStr, endDayStr, monthName, yearStr] = written;
   const month = months.findIndex(name => monthName === name || monthName === name.slice(0, 3));
-  return calendarDate(Number(year), month + 1, Number(day ?? 1));
+  const date = calendarDate(Number(yearStr), month + 1, Number(startDayStr ?? 1));
+  if (!date) return;
+
+  return {
+    date,
+    hasDay: Boolean(startDayStr),
+    startDay: startDayStr ? Number(startDayStr) : undefined,
+    endDay: endDayStr ? Number(endDayStr) : undefined,
+  };
+}
+
+function formatDisplayDate(parsed: ParsedNewsDate, rawDate: string): string {
+  if (!parsed.hasDay) return formatMonthYear.format(parsed.date);
+
+  if (parsed.startDay && parsed.endDay) {
+    const year = parsed.date.getUTCFullYear();
+    const monthLabel = formatMonthOnly.format(parsed.date);
+    return isKr
+      ? `${year}년 ${monthLabel} ${parsed.startDay}–${parsed.endDay}일`
+      : `${parsed.startDay}–${parsed.endDay} ${monthLabel} ${year}`;
+  }
+
+  return formatShortDate.format(parsed.date) || rawDate;
+}
+
+function formatTooltipDate(parsed: ParsedNewsDate, rawDate: string): string {
+  if (!parsed.hasDay) return formatMonthYear.format(parsed.date);
+  if (parsed.startDay && parsed.endDay) return formatDisplayDate(parsed, rawDate);
+  return formatFullDate.format(parsed.date);
 }
 
 function linkHref(value: string | undefined) {
@@ -135,9 +188,9 @@ const news = entries.map(entry => {
   const localized = isKr ? entry.kr : undefined;
   const rawDate = entry.date.trim();
   const displayDate = localized?.date?.trim();
-  const calendar = parseNewsDate(rawDate);
-  const sortCalendar = (entry.sortDate ? parseNewsDate(entry.sortDate) : undefined) ?? calendar;
-  const isoDay = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) && calendar;
+  const parsed = parseNewsDateInfo(rawDate);
+  const sortParsed = (entry.sortDate ? parseNewsDateInfo(entry.sortDate) : undefined) ?? parsed;
+  const isoDay = parsed?.hasDay && !parsed.endDay ? parsed.date.toISOString().slice(0, 10) : undefined;
   const title = localized?.title?.trim() || entry.title;
   const description = localized?.description ?? entry.description;
   const url = linkHref(localized?.url ?? entry.url);
@@ -145,10 +198,10 @@ const news = entries.map(entry => {
   return {
     ...entry,
     title,
-    sortTime: sortCalendar?.getTime() ?? Number.MIN_SAFE_INTEGER,
-    shortDateLabel: displayDate || (calendar ? formatShortDate.format(calendar) : rawDate),
-    fullDateLabel: displayDate || (isoDay ? formatFullDate.format(isoDay) : rawDate),
-    dateTime: isoDay ? rawDate : undefined,
+    sortTime: sortParsed?.date.getTime() ?? Number.MIN_SAFE_INTEGER,
+    shortDateLabel: displayDate || (parsed ? formatDisplayDate(parsed, rawDate) : rawDate),
+    fullDateLabel: displayDate || (parsed ? formatTooltipDate(parsed, rawDate) : rawDate),
+    dateTime: isoDay,
     descriptionHtml: renderDescription(description),
     url,
   };
@@ -416,7 +469,8 @@ const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
 
   @media (min-width: 640px) {
     .news-date {
-      inline-size: 6.25rem;
+      inline-size: 8.25rem;
+      white-space: nowrap;
     }
   }
 

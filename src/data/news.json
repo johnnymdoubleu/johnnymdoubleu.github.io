@@ -1,5 +1,15 @@
 [
   {
+    "date": "Jan 2027",
+    "icon": "📢",
+    "title": "Postdoctoral Researcher",
+    "description": "I will be continuing my research career as a postdoctoral researcher in AI insurance and risk quantification with Prof. Łukasz Szpruch at the University of Edinburgh",
+    "kr": {
+      "title": "박사 후 연구원",
+      "description": "에딘버러 대학교에서 Łukasz Szpruch 교수님과 함께 AI 보험 및 위험 정량화 연구를 이어갑니다."
+    }
+  },
+  {
     "date": "10th Dec 2026",
     "icon": "📢",
     "title": "Awarded PhD in Statistics",
