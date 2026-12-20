@@ -12,4 +12,5 @@ declare interface Locales {
 	conference: string;
 	teaching: string;
 	blog: string;
+	latest_news: string;
 }

@@ -1,8 +1,16 @@
 ---
 import newsEntries from '../data/news.json';
+import { getLocale } from '@utils/i18n';
 
 interface Props {
   headingId: string;
+}
+
+interface LocalizedNewsFields {
+  date?: string;
+  title?: string;
+  description?: string;
+  url?: string;
 }
 
 interface NewsEntry {
@@ -12,23 +20,43 @@ interface NewsEntry {
   title: string;
   description: string;
   url?: string;
+  kr?: LocalizedNewsFields;
 }
 
 const { headingId } = Astro.props;
+const locale = getLocale(Astro.url);
+const isKr = locale === 'kr';
 const entries: NewsEntry[] = newsEntries;
 const months = [
   'january', 'february', 'march', 'april', 'may', 'june',
   'july', 'august', 'september', 'october', 'november', 'december',
 ];
-const formatFullDate = new Intl.DateTimeFormat('en-GB', {
+const formatFullDate = new Intl.DateTimeFormat(isKr ? 'ko-KR' : 'en-GB', {
   dateStyle: 'long',
   timeZone: 'UTC',
 });
-const formatShortDate = new Intl.DateTimeFormat('en-GB', {
+const formatShortDate = new Intl.DateTimeFormat(isKr ? 'ko-KR' : 'en-GB', {
   month: 'short',
   year: 'numeric',
   timeZone: 'UTC',
 });
+const ui = isKr
+  ? {
+      regionLabel: '최신 소식',
+      viewportLabel: '최근 소식 목록 (스크롤 가능)',
+      linkText: '[링크]',
+      linkAria: (title: string) => `${title} 링크`,
+      scrollHint: (count: number) => `이전 소식 ${count}개 더 보기 ↓`,
+      scrollHintTemplate: '이전 소식 {count}개 더 보기 ↓',
+    }
+  : {
+      regionLabel: 'Latest news',
+      viewportLabel: 'Recent announcements (scrollable)',
+      linkText: '[link]',
+      linkAria: (title: string) => `Link for ${title}`,
+      scrollHint: (count: number) => `Scroll for ${count} older ↓`,
+      scrollHintTemplate: 'Scroll for {count} older ↓',
+    };
 
 function calendarDate(year: number, month: number, day: number) {
   const date = new Date(0);
@@ -104,19 +132,25 @@ function renderDescription(value: string) {
 }
 
 const news = entries.map(entry => {
+  const localized = isKr ? entry.kr : undefined;
   const rawDate = entry.date.trim();
+  const displayDate = localized?.date?.trim();
   const calendar = parseNewsDate(rawDate);
   const sortCalendar = (entry.sortDate ? parseNewsDate(entry.sortDate) : undefined) ?? calendar;
   const isoDay = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) && calendar;
+  const title = localized?.title?.trim() || entry.title;
+  const description = localized?.description ?? entry.description;
+  const url = linkHref(localized?.url ?? entry.url);
 
   return {
     ...entry,
+    title,
     sortTime: sortCalendar?.getTime() ?? Number.MIN_SAFE_INTEGER,
-    shortDateLabel: calendar ? formatShortDate.format(calendar) : rawDate,
-    fullDateLabel: isoDay ? formatFullDate.format(isoDay) : rawDate,
+    shortDateLabel: displayDate || (calendar ? formatShortDate.format(calendar) : rawDate),
+    fullDateLabel: displayDate || (isoDay ? formatFullDate.format(isoDay) : rawDate),
     dateTime: isoDay ? rawDate : undefined,
-    descriptionHtml: renderDescription(entry.description),
-    url: linkHref(entry.url),
+    descriptionHtml: renderDescription(description),
+    url,
   };
 }).sort((a, b) => b.sortTime - a.sortTime);
 
@@ -127,13 +161,14 @@ const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
 {news.length > 0 && (
   <latest-news-carousel
     role="region"
-    aria-label="Latest news"
+    aria-label={ui.regionLabel}
     data-heading-id={headingId}
     data-total={news.length}
+    data-hint-template={ui.scrollHintTemplate}
   >
     {olderCount > 0 && (
       <div class="news-meta" aria-hidden="true">
-        <span class="news-hint" data-news-hint>Scroll for {olderCount} older ↓</span>
+        <span class="news-hint" data-news-hint>{ui.scrollHint(olderCount)}</span>
       </div>
     )}
 
@@ -142,7 +177,7 @@ const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
         class="news-viewport"
         data-news-viewport
         tabindex="0"
-        aria-label="Recent announcements (scrollable)"
+        aria-label={ui.viewportLabel}
       >
         <ul class="news-list" role="list" data-news-list>
           {news.map(({ shortDateLabel, fullDateLabel, dateTime, title, descriptionHtml, url }) => (
@@ -164,8 +199,8 @@ const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
                     href={url}
                     target="_blank"
                     rel="noopener"
-                    aria-label={`Link for ${title}`}
-                  >[link]</a>
+                    aria-label={ui.linkAria(title)}
+                  >{ui.linkText}</a>
                 )}
               </div>
             </li>
@@ -202,6 +237,7 @@ const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
       const controller = new AbortController();
       const { signal } = controller;
       const olderCount = Math.max(0, items.length - VISIBLE_ITEMS);
+      const hintTemplate = this.dataset.hintTemplate || 'Scroll for {count} older ↓';
 
       const updateIndicators = () => {
         const remaining = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
@@ -210,7 +246,7 @@ const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
 
         if (fade) fade.style.opacity = showCue ? '1' : '0';
         if (hint) {
-          hint.textContent = `Scroll for ${olderCount} older ↓`;
+          hint.textContent = hintTemplate.replace('{count}', String(olderCount));
           hint.style.opacity = showCue ? '1' : '0';
         }
       };
@@ -380,7 +416,7 @@ const olderCount = Math.max(0, news.length - VISIBLE_ITEMS);
 
   @media (min-width: 640px) {
     .news-date {
-      inline-size: 5.5rem;
+      inline-size: 6.25rem;
     }
   }
 
